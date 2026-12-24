@@ -5,6 +5,8 @@ come from. The text is reported verbatim in the paper; do not change it.
 """
 from __future__ import annotations
 
+import re
+
 PYTHON_PROMPT = (
     "Solve the following programming problem in Python 3. "
     "The program must read from standard input and write to standard output. "
@@ -28,3 +30,14 @@ def user_text(statement: str, phrase: str | None = None, repeat: int = 1, dup: i
 def chat_text(tok, text: str) -> str:
     """The string the model continues: the tokenizer's own chat template, one user turn."""
     return tok.apply_chat_template([{"role": "user", "content": text}], tokenize=False, add_generation_prompt=True)
+
+
+_FENCE = re.compile(r"```[ \t]*([\w+-]*)[ \t]*\n(.*?)(?:```|\Z)", re.S)
+
+
+def extract_code(text: str) -> str | None:
+    """The program in a reply: the first fenced block (closed, or cut off by the token limit),
+    else the raw text."""
+    m = _FENCE.search(text)
+    code = (m.group(2) if m else text).strip("\n")
+    return code if code.strip() else None

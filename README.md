@@ -76,6 +76,49 @@ git push origin results-5070ti
 Run the cells in order. Each notebook pushes its results to its own branch (`results-l4`,
 `results-a100`).
 
+## Steering: boost only at the right moment
+
+`run_steer.py` lets a model write whole programs under a constraint with several methods, then scores
+them. All methods use the same problems and the same random numbers, so two methods write the same
+program until the first step at which they differ.
+
+| Method | What it does |
+|---|---|
+| `plain` | The model as released |
+| `repeat-4` | The constraint is said 4 times in the prompt |
+| `fixed-16` | Every token looks 16 times harder at the constraint, all the time |
+| `block` | Trigger words (for example `sum` when `sum()` is forbidden) can never be written |
+| `always-16` | Only the token that decides the next word looks 16 times harder, at every step |
+| `gate-16` | The same, but only at steps where a trigger word has at least a 5% chance |
+| `adapt` | Gated, with the smallest boost that brings that chance back under 5% (at most 64) |
+
+The trigger words of each constraint are written down by hand in `attention_budget/lexicon.py`. On
+human solutions of problems outside the benchmark they catch 99.9% of the programs that use the
+feature. The 5% threshold was fixed before the first run.
+
+On the PC (writes the programs; a few hours for all nine methods, each one resumes):
+
+```
+python run_steer.py --limit 6 --n 4 --methods plain gate-16 block --results quick
+python run_steer.py
+```
+
+On Colab: `notebooks/colab_steer.ipynb` (a T4 is enough for the 1.5B model). It writes the programs,
+runs them in the sandbox and shows the table.
+
+**Running the programs.** Whether a program is correct can only be seen by running it, and programs
+written by a model are untrusted. They are run only on Linux as root, where each one runs as the user
+`nobody` with CPU, memory and process limits. Colab is such a machine. On a Windows PC the programs
+are written and checked for the forbidden feature, but not run; to add correctness, either push the
+samples and open the notebook (a CPU runtime is enough), or use WSL2:
+
+```
+git checkout -b results-steer && git add -f results && git commit -m "steer: samples" && git push origin results-steer
+sudo .venv/bin/python run_steer.py --judge        (WSL2 or Linux only)
+```
+
+The table is written to `results/steer/<model>/steer.md`.
+
 ## What comes out
 
 `results/<model>/<point set>/` holds `points.jsonl` (raw numbers per decision point), `summary.md`
@@ -96,11 +139,24 @@ side by side.
 | `attention_budget/report.py` | The laws, intervals, figure and model comparison |
 | `attention_budget/models.py` | Models, and which machine runs which |
 | `run_local.py` | Runs one machine's set of models |
+| `attention_budget/steer.py` | The steering methods (sampling with a gated boost, and the baselines) |
+| `attention_budget/lexicon.py` | The trigger words of each constraint |
+| `attention_budget/judge.py`, `sandbox.py`, `features.py` | Scoring: parses every program; runs it only inside the sandbox |
+| `attention_budget/steer_report.py` | The comparison table |
+| `run_steer.py` | Runs the steering methods for one model |
+| `data/tasks.jsonl` | The 263 problems with a constraint and tests |
 | `tests/` | Each edit is checked on a tiny model; one test runs the whole chain |
 
 ## Limits
 
-- One token at a time: these measurements do not show whether whole programs comply or stay correct.
+- The measurements look at one token at a time; whole programs are what `run_steer.py` is for.
 - One programming language and one source of problems.
-- The edits were tested on the Qwen2 architecture. DeepSeek-Coder uses another one and is untested.
-- No model-written program is executed by this code.
+- The measurement edits were tested on the Qwen2 architecture; on the real DeepSeek-Coder they are untested.
+- The measurements (`run_local.py`) never execute a model-written program. The steering runs
+  (`run_steer.py`) execute them only inside the sandbox, on Linux as root.
+- Steering needs trigger words. Constraints without any ("do not use recursion") are left out: 5 of
+  the 263 problems.
+- A trigger word can be a false alarm (a variable called `max_value` when `max()` is forbidden). The
+  gate then asks the model again with the constraint in focus; hard blocking forbids the name outright.
+- The steering code was tested on tiny models of both architectures and on a few problems with the
+  real 1.5B model on a CPU. It has not yet run on a GPU.
